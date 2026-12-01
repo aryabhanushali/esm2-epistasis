@@ -11,9 +11,9 @@ Figures (results/figures/*.png and *.pdf):
   fig3_capacity                pretrained 8M / 35M / 150M: accessibility vs relative depth, one panel per order
   fig4_layerwise_by_order      one panel per model, one line per interaction order, absolute layer index
   fig5_heatmaps                layer x order accessibility heatmaps per model
-  fig6_prediction_vs_access    test Spearman (fitness prediction) vs final-layer accessibility, one point per run
+  fig6_prediction_vs_accessibility   test Spearman (fitness prediction) vs final-layer accessibility, one point per run
   fig7_before_after            accessibility before (dashed) vs after (solid) fitness adaptation
-  fig8_protocol_sensitivity    strict vs random-cube probe split (leakage check), if both exist
+  fig8_protocol_sensitivity    matched strict vs random-cube probe split (leakage check)
 Lines are the mean over seeds with a +-1 s.d. band when more than one seed exists. Heatmap colors are clipped to [-1, 1].
 Summary table: results/metrics/summary_table.csv
 """
@@ -33,7 +33,8 @@ ORDER_COLORS = {1: "#2a78d6", 2: "#eb6834", 3: "#1baf7a", 4: "#6250d6"}         
 ORDER_NAMES = {1: "order 1 (single)", 2: "order 2 (pairwise)", 3: "order 3", 4: "order 4"}
 MODEL_STYLE = {                                   # label -> (color, marker); same in every figure
     "8M pretrained": ("#6250d6", "o"), "35M pretrained": ("#1baf7a", "s"),
-    "150M pretrained": ("#2a78d6", "^"), "150M random": ("#eb6834", "D")}
+    "150M pretrained": ("#2a78d6", "^"), "150M random": ("#eb6834", "D"),
+    "8M random": ("#a35f99", "v")}
 DIVERGING = LinearSegmentedColormap.from_list("orange_gray_blue", ["#eb6834", "#ebebe8", "#2a78d6"])
 
 
@@ -89,9 +90,9 @@ def plot_line(axis, frame, x_column, color, label, marker="o", linestyle="-"):
         axis.fill_between(curve[x_column], curve["mean"] - curve["std"], curve["mean"] + curve["std"], color=color, alpha=0.15, lw=0)
 
 
-def order_panels(title, models, data, x_column="relative_depth", linestyles=None):
+def order_panels(title, models, data, x_column="relative_depth"):
     """Four panels (one per order) with one line per model."""
-    fig, axes = plt.subplots(1, 4, figsize=(15, 3.6), sharey=True)
+    fig, axes = plt.subplots(1, 4, figsize=(15, 3.6), sharey=False)
     for order, axis in zip(range(1, 5), axes):
         for model in models:
             subset = data[(data["model"] == model) & (data["order"] == order)]
@@ -148,7 +149,7 @@ def fig4_layerwise(data):
     models = [m for m in MODEL_STYLE if m in set(data["model"])]
     if not models:
         return print("skipped fig4: no data")
-    fig, axes = plt.subplots(1, len(models), figsize=(4.2 * len(models), 3.6), sharey=True, squeeze=False)
+    fig, axes = plt.subplots(1, len(models), figsize=(4.2 * len(models), 3.6), sharey=False, squeeze=False)
     for axis, model in zip(axes[0], models):
         for order in range(1, 5):
             subset = data[(data["model"] == model) & (data["order"] == order)]
@@ -196,7 +197,7 @@ def fig6_prediction_vs_accessibility(data, training):
     final = final.merge(training[["size", "init", "seed", "test_spearman"]], on=["size", "init", "seed"])
     if final.empty:
         return print("skipped fig6: no accessibility result matches a trained run")
-    fig, axes = plt.subplots(1, 4, figsize=(15, 3.6), sharey=True)
+    fig, axes = plt.subplots(1, 4, figsize=(15, 3.6), sharey=False)
     for order, axis in zip(range(1, 5), axes):
         for model, (color, marker) in MODEL_STYLE.items():
             subset = final[(final["model"] == model) & (final["order"] == order)]
@@ -210,7 +211,7 @@ def fig7_before_after(all_data):
     models = [m for m in MODEL_STYLE if {"pre", "post"} <= set(all_data[all_data["model"] == m]["stage"])]
     if not models:
         return print("skipped fig7: need both stage 'pre' and 'post' for a model")
-    fig, axes = plt.subplots(1, len(models), figsize=(4.2 * len(models), 3.6), sharey=True, squeeze=False)
+    fig, axes = plt.subplots(1, len(models), figsize=(4.2 * len(models), 3.6), sharey=False, squeeze=False)
     for axis, model in zip(axes[0], models):
         for order in range(1, 5):
             for stage, linestyle in [("pre", "--"), ("post", "-")]:
@@ -221,27 +222,32 @@ def fig7_before_after(all_data):
     save(fig, "fig7_before_after")
 
 
-def fig8_protocol_sensitivity(include_smoke):
-    strict, random = None, None
-    frames = []
-    for path in sorted(METRICS_DIR.glob("accessibility_*_random.csv")):
-        if "_smoke" in path.stem and not include_smoke:
-            continue
-        frames.append(pd.read_csv(path).assign(condition=path.stem))
-    if not frames:
-        return print("skipped fig8: no accessibility_*_random.csv (optional sensitivity analysis)")
-    random = pd.concat(frames)
+def matched_protocols(data, pooling):
+    """Keep the same post-training model, seed, layer and order in both protocols."""
+    keys = ["size", "init", "seed", "pooling", "stage", "layer", "order"]
+    subset = data[(data["stage"] == "post") & (data["pooling"] == pooling)]
+    strict = subset[subset["protocol"] == "strict"]
+    random = subset[subset["protocol"] == "random"]
+    common = strict[keys].drop_duplicates().merge(random[keys].drop_duplicates(), on=keys)
+    return strict.merge(common, on=keys), random.merge(common, on=keys)
+
+
+def fig8_protocol_sensitivity(data, pooling):
+    strict, random = matched_protocols(data, pooling)
+    if strict.empty:
+        return print("skipped fig8: no matched post-training strict and random-cube results")
     fig, axes = plt.subplots(1, 4, figsize=(15, 3.6), sharey=True)
     for order, axis in zip(range(1, 5), axes):
-        for protocol, frame, linestyle in [("strict (primary)", None, "-"), ("random cubes (leaky)", random, "--")]:
-            if frame is None:
-                frame = pd.concat([pd.read_csv(p).assign(condition=p.stem) for p in sorted(METRICS_DIR.glob("accessibility_*_strict.csv"))
-                                   if "_smoke" not in p.stem or include_smoke])
-            frame = frame[frame["order"] == order]
-            plot_line(axis, frame, "relative_depth", "#2a78d6" if linestyle == "-" else "#eb6834", protocol, linestyle=linestyle)
-        style_axis(axis, xlabel="relative depth", title=ORDER_NAMES[order], ylabel="accessibility R$^2$" if order == 1 else None)
+        for label, frame, color, linestyle in [
+            ("strict (primary)", strict, "#2a78d6", "-"),
+            ("random cubes (leaky)", random, "#eb6834", "--"),
+        ]:
+            plot_line(axis, frame[frame["order"] == order], "relative_depth", color, label, linestyle=linestyle)
+        style_axis(axis, xlabel="relative depth", title=ORDER_NAMES[order],
+                   ylabel="accessibility R$^2$" if order == 1 else None)
     axes[0].legend(fontsize=8, frameon=False)
-    fig.suptitle("Probe-split sensitivity (all conditions averaged): random splits share variants between probe train and test", y=1.03)
+    conditions = ", ".join(sorted(strict["model"].unique()))
+    fig.suptitle(f"Probe-split sensitivity (matched post-LoRA runs)\n{conditions}", y=1.08)
     save(fig, "fig8_protocol_sensitivity")
 
 
@@ -273,10 +279,10 @@ def main():
     plt.rcParams.update({"font.size": 9, "axes.titlesize": 10, "figure.dpi": 100})
 
     fig1_additive()
-    everything = load_accessibility(args.include_smoke)
-    if everything.empty:
+    raw = load_accessibility(args.include_smoke)
+    if raw.empty:
         return print("no accessibility results yet: run models/ and analysis/accessibility.py first")
-    everything = everything[(everything["protocol"] == args.protocol) & (everything["pooling"] == args.pooling)]
+    everything = raw[(raw["protocol"] == args.protocol) & (raw["pooling"] == args.pooling)]
     data = everything[everything["stage"] == args.stage]
     training = load_training_metrics()
     if not args.include_smoke:
@@ -287,7 +293,7 @@ def main():
     fig5_heatmaps(data)
     fig6_prediction_vs_accessibility(data, training)
     fig7_before_after(everything)
-    fig8_protocol_sensitivity(args.include_smoke)
+    fig8_protocol_sensitivity(raw, args.pooling)
     summary_table(everything, training)
 
 
