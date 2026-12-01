@@ -2,7 +2,7 @@
 
 We study how pretraining and model size affect what ESM-2 represents about epistasis (interactions between mutations), following ORBIT (Rahimimovassagh et al., 2026, arXiv:2608.24953) on the GB1 four-site fitness landscape. Authors: Arya Bhanushali and Aryan Thakkar. See [proposal.md](proposal.md).
 
-Research questions (our expected outcomes are hypotheses, not results):
+Research questions:
 
 1. Is pretrained ESM-2 150M more interaction-accessible than a randomly initialized one with the same architecture?
 2. Does accessibility of higher-order epistasis grow with size (8M, 35M, 150M)?
@@ -14,7 +14,7 @@ Research questions (our expected outcomes are hypotheses, not results):
 - Cube: choose one alternative amino acid per position. The 16 variants using the wild-type or the chosen residue at each position form a cube. 109,235 cubes are complete.
 - WHT: turns a cube's 16 values into 16 coefficients, one per subset of positions. Order 0 is the constant, order 1 single effects, orders 2 to 4 are epistasis. The same transform applied to a model's 16 hidden vectors gives representation coefficients.
 - Accessibility: for each layer and order, a ridge probe predicts the measured fitness coefficients from the representation coefficients. Accessibility is its R squared on held-out cubes (negative means worse than the mean).
-- Models: `facebook/esm2_t6_8M_UR50D`, `t12_35M_UR50D`, `t30_150M_UR50D` (pretrained) and a random 150M of the same architecture. All are adapted with LoRA and a linear head on the official FLIP split, and hidden states are cached before and after adaptation.
+- Models: `facebook/esm2_t6_8M_UR50D`, `t12_35M_UR50D`, `t30_150M_UR50D` (pretrained) plus randomly initialized 8M and 150M models of the same respective architectures. All are adapted with LoRA and a linear head on the official FLIP split, and hidden states are cached before and after adaptation.
 
 Worked example (real cube, alternatives I, Y, C, A). Bit i of the vertex number says whether position i (39, 40, 41, 54) is mutated.
 
@@ -57,7 +57,7 @@ Weights go in `checkpoints/` and activations in `data/processed/activations/` (n
 
 ## Setup
 
-Python 3.11 is required. On Apple Silicon use a native arm64 Python (`uv python install 3.11`); an x86_64 Python under Rosetta cannot install the pinned torch.
+The pipeline was tested with native Python 3.11 and the completed 150M Mac run used native Python 3.12. On Apple Silicon use a native arm64 Python (`uv python install 3.11`); an x86_64 Python under Rosetta cannot install the pinned torch.
 
 ```bash
 git clone https://github.com/aryabhanushali/esm2-epistasis.git && cd esm2-epistasis
@@ -90,14 +90,15 @@ python -m analysis.accessibility --size 150M --init random --stage post --seed 4
 
 For pretrained models, `pre` is the unmodified Hugging Face model. For the random model, `pre` uses the initial weights saved before training.
 
-Full experiment (GPU server): four conditions, three seeds.
+Full benchmark: five model conditions at seeds 42, 43, and 44. The pretrained before-LoRA representation is shared across seeds; random initializations are seed-specific. Run the loop in Bash.
 
 ```bash
-for cfg in "8M pretrained" "35M pretrained" "150M pretrained" "150M random"; do
+for cfg in "8M pretrained" "8M random" "35M pretrained" "150M pretrained" "150M random"; do
   set -- $cfg
   for seed in 42 43 44; do
     python -m models.train --size $1 --init $2 --seed $seed
     for stage in pre post; do
+      if [ "$2/$stage" = pretrained/pre ] && [ "$seed" != 42 ]; then continue; fi
       python -m models.extract_activations --size $1 --init $2 --stage $stage --seed $seed
       python -m analysis.accessibility     --size $1 --init $2 --stage $stage --seed $seed
     done
@@ -143,38 +144,36 @@ The match for orders 2 to 4 supports our cube, split and WHT conventions. The pa
 
 Measured on a Mac (MPS): 8M extraction of 13,150 variants 25 s; 8M accessibility for 7 layers 58 s; 150M has 149,309,402 parameters with 924,161 trainable (same for pretrained and random). Estimated: fp16 activations about 0.23 / 0.66 / 2.1 GB per condition for 8M / 35M / 150M, about 20 GB for the full plan; accessibility for 150M needs roughly 6 to 8 GB of RAM and tens of minutes per condition.
 
-## Status
+## Results
 
-| Component | Implemented | Tested | Run on the real experiment |
-|---|---|---|---|
-| Data, cubes, probe split | yes | yes (counts match ORBIT) | yes |
-| WHT, additive baseline | yes | yes (24 tests) | yes |
-| `train.py`, `extract_activations.py`, `accessibility.py`, `visualize.py` | yes | smoke runs on 8M (train also on 150M) | 8M and 35M |
-| 8M pretrained, 8M random, 35M pretrained, seeds 42/43/44, before and after adaptation | yes | n/a | yes (run on a Mac) |
-| 150M pretrained, 150M random | yes | n/a | not run (GPU server) |
+The strict, site-pooled experiment is complete for all five conditions. The table shows **mean final-layer probe R² after LoRA** across seeds 42, 43, and 44. Fitness Spearman measures a separate task: ranking fitness on the FLIP test set. Neither metric is computed from the optional random-cube split.
 
-First results (8M pretrained, strict probe split, last layer, after adaptation, seeds 42/43/44):
+| Condition | Single-site | Pairwise | Three-way | Four-way | FLIP test Spearman |
+|---|---:|---:|---:|---:|---:|
+| 8M pretrained | 0.685 | 0.492 | 0.002 | -0.633 | 0.697 |
+| 8M random | -0.494 | 0.034 | -0.012 | -0.589 | 0.592 |
+| 35M pretrained | 0.631 | 0.513 | 0.020 | -0.340 | 0.693 |
+| 150M pretrained | 0.567 | 0.492 | -0.016 | -0.951 | 0.705 |
+| 150M random | -0.072 | 0.046 | -0.647 | -5.489 | 0.531 |
 
-| Order | Accessibility R squared |
-|---|---|
-| 1 | 0.61, 0.72, 0.73 |
-| 2 | 0.53, 0.38, 0.56 |
-| 3 | 0.11, -0.06, -0.05 |
-| 4 | -0.43, -1.05, -0.42 |
+- **Matched 150M comparison.** At the same final layer, pairwise probe R² was 0.492 pretrained versus 0.046 random. The best layer by three-seed mean on the held-out set was layer 30 (0.492) for pretrained and layer 15 (0.1675) for random. Those maxima are descriptive, not independently validated layer selections. The pretrained model also predicted fitness better (mean FLIP test R² 0.219 vs. -0.122); the probe gap is not isolated from differences in task fit or the effects of using LoRA on frozen random weights.
+- **Capacity.** Final-layer pairwise signal was similar across pretrained sizes (0.492 / 0.513 / 0.492 for 8M / 35M / 150M). There is no monotonic improvement for three- or four-way interactions. A negative probe R² means these linear probes did worse than predicting the mean, not that the representation contains no information.
+- **Before versus after.** Pretrained 150M pairwise R² at the final layer rose from 0.045 before LoRA to 0.492 after LoRA. The pretrained pre curve is a shared measurement, not three independent replicates. Post curves show means and one standard deviation across the three seeds.
+- **Split sensitivity.** The random-cube check uses only matching post-LoRA runs for 8M pretrained, 8M random, and 35M pretrained (no 150M random-cube experiment). About 81% of test-cube variants also appeared in probe-training cubes under the random split. Its much higher scores are not evidence of generalization.
+- **Run provenance.** Both 150M models were adapted on Apple Silicon (MPS). Pretrained seed 42 resumed from the saved epoch-7 checkpoint; model, optimizer, and data order were preserved, but exact replay of runtime random-number state was not established. No 35M random model was run.
 
-Same layer and seeds (42/43/44), for comparison:
+### Figure guide
 
-| Condition | Order 1 | Order 2 | Order 3 | Order 4 |
-|---|---|---|---|---|
-| 8M random | -0.57, -0.58, -0.33 | 0.16, -0.29, 0.23 | 0.09, -0.30, 0.17 | -0.49, -0.92, -0.35 |
-| 35M pretrained | 0.67, 0.48, 0.75 | 0.52, 0.46, 0.57 | 0.03, -0.21, 0.24 | -0.29, -0.18, -0.55 |
+1. [Additive baseline check](results/figures/fig1_additive_verification.pdf)
+2. [Matched 150M pretrained vs. random](results/figures/fig2_pretrained_vs_random.pdf)
+3. [Pretrained capacity comparison](results/figures/fig3_capacity.pdf)
+4. [Layerwise accessibility by interaction order](results/figures/fig4_layerwise_by_order.pdf)
+5. [Accessibility heatmaps](results/figures/fig5_heatmaps.pdf)
+6. [Fitness prediction vs. accessibility](results/figures/fig6_prediction_vs_accessibility.pdf)
+7. [Before vs. after LoRA](results/figures/fig7_before_after.pdf)
+8. [Matched probe-split sensitivity](results/figures/fig8_protocol_sensitivity.pdf)
 
-- Orders 1 and 2 are accessible in pretrained models; order 4 is negative in every condition (worse than predicting the mean).
-- Order 3 is near zero and varies a lot between seeds. 8M random is not clearly worse than 8M pretrained on order 3, and 35M is not clearly better than 8M.
-- Before adaptation, pretrained 8M has orders 2 to 4 at zero or below except a weak order 2 signal (0.13 to 0.22) in layers 4 to 6.
-- Test Spearman on the FLIP test set (8,309 variants): 8M pretrained 0.685 / 0.695 / 0.711, 35M pretrained 0.694 / 0.678 / 0.707, 8M random 0.631 / 0.540 / 0.604. The random model also fits the task less well, so its accessibility gap is partly a training gap (see Limitations).
-- Random-split check (leaky, figure 8; mean over seeds, last layer): orders 1 to 4 score 0.97 / 0.93 / 0.89 / 0.86 for 8M pretrained, 0.97 / 0.90 / 0.82 / 0.78 for 8M random and 0.98 / 0.95 / 0.91 / 0.86 for 35M pretrained, with no difference between pretrained and random. About 81% of test-cube variants also appear in probe-training cubes, so these numbers reflect shared variants, not accessibility.
-- Three seeds and 8M/35M only: nothing here answers question 1, which concerns 150M. Figures 3 to 7 and `summary_table.csv` are in `results/`.
+See the [summary CSV](results/metrics/summary_table.csv) and [per-seed metrics](results/metrics/). Figures with separate panels use different y-axis ranges where needed; read the ticks when comparing panels. Run `python -m analysis.visualize` to regenerate the figures and summary from the checked-in metrics without rerunning training.
 
 ## References
 
