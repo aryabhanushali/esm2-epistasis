@@ -1,23 +1,9 @@
-"""Build every complete 4-site mutation cube of GB1 and the amino-acid-identity-strict probe split.
+"""Build all complete 4-site mutation cubes and ORBIT's amino-acid-identity-strict probe split.
 
-Usage (from the repository root):
     python -m data.build_cubes
 
-A cube is defined by choosing ONE alternative (non-wild-type) amino acid per site (19^4 = 130,321
-candidates). Its 16 vertices are the combinations of {wild type, chosen alternative} at each site,
-ordered as described in methods/wht.py (bit i of the vertex index <-> site i). A cube is kept only if all
-16 vertices were measured (ORBIT reports 109,235).
-
-Probe split (ORBIT 'AA-identity-strict'; official code ORBIT-GB1 `gb1_leakage_safe_split.py`, seed 42):
-at every site, the 19 alternatives are shuffled and divided 10 / 4 / 5 into probe-train / probe-val /
-probe-test identities. A cube is assigned to a split only if all four of its alternatives belong to the
-same split; other ('mixed') cubes are not used. Expected counts: 7,352 / 245 / 613 (101,025 mixed).
-
-Outputs:
-    data/processed/cubes.npz              vertices (N,16) int32 indices into variants.csv,
-                                          alternatives (N,4) int8 indices into AMINO_ACIDS,
-                                          probe_split (N,) in {train,val,test,mixed}
-    results/metrics/cube_summary.json     counts, the amino-acid partition and variant overlap
+At each site the 19 alternatives are shuffled (seed 42) and split 10/4/5. A cube is used only if
+all four of its alternatives fall in the same group.
 """
 import itertools
 import json

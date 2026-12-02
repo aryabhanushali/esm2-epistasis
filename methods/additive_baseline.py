@@ -1,16 +1,8 @@
-"""Additive (ridge on one-hot residues) fitness baseline, and the ORBIT verification experiment.
+"""Ridge on one-hot residues, used to check our pipeline against ORBIT's additive baseline.
 
-Usage (from the repository root, after data/prepare_data.py and data/build_cubes.py):
     python -m methods.additive_baseline
 
-Model: fitness = b + sum over the 4 sites of w[site, residue]  (one-hot encoding, 4 x 20 = 80 inputs).
-Ridge strength is chosen on the official FLIP validation variants, then the model is refit on
-train + validation and evaluated once on the FLIP test split (3- and 4-mutants).
-
-Verification of the interaction methodology: an additive model has no interactions, so the WHT of its
-predictions over every cube must have exactly zero order-2/3/4 coefficients, and "functional recovery"
-R^2_k (how well predicted Walsh coefficients match measured ones, ORBIT eq. 8, pooled over the
-613 probe-test cubes) must be ~0 or slightly negative for k >= 2.
+An additive model has no interactions, so its order 2 to 4 Walsh coefficients must be zero.
 """
 import json
 
@@ -68,7 +60,7 @@ def main():
     cubes = np.load(PROCESSED_DIR / "cubes.npz")
     model, alpha = fit_additive_model(variants)
 
-    # ---- fitness prediction on the official FLIP test split ----
+    # fitness prediction on the official FLIP test split
     test = (variants["split"] == "test").to_numpy()
     prediction = model.predict(one_hot(variants["variant"][test]))
     truth = variants["fitness"].to_numpy()[test]
@@ -77,7 +69,7 @@ def main():
                        "test_spearman": float(spearmanr(truth, prediction)[0]),
                        "test_rmse": float(np.sqrt(np.mean((truth - prediction) ** 2)))}
 
-    # ---- interaction verification on cubes ----
+    # interaction verification on cubes
     predicted_all = model.predict(one_hot(variants["variant"]))
     vertices, probe_split = cubes["vertices"], cubes["probe_split"]
     true_cubes, predicted_cubes = variants["fitness"].to_numpy()[vertices], predicted_all[vertices]

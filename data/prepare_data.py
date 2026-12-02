@@ -1,15 +1,8 @@
-"""Download and validate the GB1 four-site fitness landscape and the official FLIP splits.
+"""Download and check the GB1 four-site data and the FLIP two_vs_rest split.
 
-Usage (from the repository root):
     python -m data.prepare_data
 
-Outputs:
-    data/raw/flip_gb1/...                      downloaded FLIP files (not committed)
-    data/processed/variants.csv                one row per measured variant
-    results/metrics/dataset_summary.txt        short dataset statistics (committed)
-
-Source: FLIP repository, splits/gb1 (Wu et al. 2016 data + FLIP split columns).
-Fitness is used exactly as measured (no transformation); FLIP's `target` equals `Fitness`.
+Writes data/processed/variants.csv and results/metrics/dataset_summary.txt. Fitness is not transformed.
 """
 import io
 import json
@@ -45,7 +38,7 @@ def assign_split(row):
     if row["two_vs_rest"] == "test":
         return "test"
     if row["two_vs_rest"] == "train":
-        return "val" if row["two_vs_rest_validation"] is True or row["two_vs_rest_validation"] == "True" else "train"
+        return "val" if str(row["two_vs_rest_validation"]) == "True" else "train"
     return "unassigned"           # measured variants outside FLIP's filtered subset
 
 
@@ -102,7 +95,7 @@ def main():
     })
     variants.to_csv(PROCESSED_DIR / "variants.csv", index_label="variant_index")
 
-    # ---- short summary ----
+    # short summary
     lines = [f"GB1 four-site landscape: {len(full)} measured of {info['possible_variants']} possible variants",
              "wild type VDGV at positions 39/40/41/54 verified (fitness 1.0); no missing values or duplicates",
              "fitness: untransformed; min %.4g median %.4g mean %.4g max %.4g; %d exact zeros"

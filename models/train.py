@@ -1,22 +1,10 @@
-"""Adapt an ESM-2 model to GB1 fitness prediction with LoRA + a linear regression head.
+"""Fine-tune ESM-2 on GB1 fitness with LoRA and a linear head, using the FLIP two_vs_rest split.
 
-Examples (from the repository root):
-    python -m models.train --size 8M   --init pretrained            # capacity comparison
-    python -m models.train --size 150M --init random                 # pretraining comparison (same recipe)
-    python -m models.train --size 8M --init pretrained --max-samples 64 --epochs 2 --tag _smoke   # quick test
+    python -m models.train --size 8M --init pretrained
+    python -m models.train --size 150M --init random
 
-Design (kept identical across all conditions so only size / initialization differ):
-  * Data: official FLIP two_vs_rest split. train = 381, validation = 43 (used for checkpoint selection
-    only), test = 8,309 (evaluated once, at the end, with the best-validation checkpoint).
-  * Input: the 56-residue GB1 domain. Prediction head: Linear on the CONCATENATED final hidden states at the four
-    mutated positions (4 x hidden_size inputs) -> fitness. Loss: MSE on untransformed fitness.
-  * Adaptation: LoRA (rank/alpha/dropout below) on the attention query/key/value projections of a FROZEN
-    backbone; only LoRA matrices and the head are trained. `--full-finetune` trains every weight instead (optional control).
-  * LIMITATION: LoRA on a frozen random backbone is not the same as training a random network end-to-end:
-    the random weights stay fixed and only low-rank updates + the head can adapt. Use --full-finetune to compare.
-  * Random init: same architecture built from the config; its initial weights are saved to
-    checkpoints/<run>/initial_backbone.pt so "before adaptation" can be analysed with the identical weights.
-  * Checkpoints hold only trainable tensors (small). `last.pt` allows --resume; `best.pt` is the best-validation state.
+With LoRA a random backbone stays frozen, which differs from training it from scratch.
+--full-finetune trains all weights.
 """
 import argparse
 import contextlib
@@ -171,7 +159,7 @@ def main():
     run_dir.mkdir(parents=True, exist_ok=True)
     print(f"run {name} on {device} (amp={use_amp})")
 
-    # ---- data: official FLIP split ----
+    # data: official FLIP split
     variants = pd.read_csv(PROCESSED_DIR / "variants.csv")
     splits = {}
     for split in ["train", "val", "test"]:
@@ -181,7 +169,7 @@ def main():
         splits[split] = (part["variant"].tolist(), part["fitness"].to_numpy(dtype=np.float32))
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAMES[args.size])
 
-    # ---- model ----
+    # model
     model = build_model(args.size, args.init, args.seed, run_dir, args.full_finetune,
                         args.lora_r, args.lora_alpha, args.lora_dropout).to(device)
     if args.full_finetune:
@@ -201,7 +189,7 @@ def main():
         history, best_val, start_epoch, elapsed_before = state["history"], state["best_val"], state["epoch"], state["elapsed"]
         print(f"resumed from epoch {start_epoch}")
 
-    # ---- training ----
+    # training
     train_variants, train_targets = splits["train"]
     shuffler = np.random.default_rng(args.seed)
     for _ in range(start_epoch):                                  # keep the data order identical after resuming
@@ -235,7 +223,7 @@ def main():
         torch.save({**checkpoint, "optimizer": optimizer.state_dict()}, run_dir / "last.pt")
     training_time = elapsed_before + time.time() - started
 
-    # ---- final evaluation with the best-validation checkpoint (test touched once) ----
+    # final evaluation with the best-validation checkpoint (test touched once)
     best = torch.load(run_dir / "best.pt", map_location="cpu")
     model.load_state_dict(best["trainable_state"], strict=False)
     result = {"run": name, "size": args.size, "init": args.init, "seed": args.seed, "full_finetune": args.full_finetune,

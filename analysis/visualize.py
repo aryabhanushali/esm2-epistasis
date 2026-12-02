@@ -1,21 +1,7 @@
-"""Figures and summary tables from results/metrics. Only plots data that exists; missing figures are skipped.
+"""Make the figures and summary table from results/metrics. Figures with missing data are skipped.
 
-Usage (from the repository root):
-    python -m analysis.visualize                     # primary protocol (strict), stage 'post' (after adaptation)
-    python -m analysis.visualize --stage pre         # same figures for representations before adaptation
-    python -m analysis.visualize --include-smoke     # also plot runs tagged *_smoke (pipeline tests only)
-
-Figures (results/figures/*.png and *.pdf):
-  fig1_additive_verification   ORBIT verification with the additive baseline (ours vs numbers printed in the paper)
-  fig2_pretrained_vs_random    150M pretrained vs random: accessibility vs relative depth, one panel per order
-  fig3_capacity                pretrained 8M / 35M / 150M: accessibility vs relative depth, one panel per order
-  fig4_layerwise_by_order      one panel per model, one line per interaction order, absolute layer index
-  fig5_heatmaps                layer x order accessibility heatmaps per model
-  fig6_prediction_vs_accessibility   test Spearman (fitness prediction) vs final-layer accessibility, one point per run
-  fig7_before_after            accessibility before (dashed) vs after (solid) fitness adaptation
-  fig8_protocol_sensitivity    matched strict vs random-cube probe split (leakage check)
-Lines are the mean over seeds with a +-1 s.d. band when more than one seed exists. Heatmap colors are clipped to [-1, 1].
-Summary table: results/metrics/summary_table.csv
+    python -m analysis.visualize                  # after adaptation, strict probe split
+    python -m analysis.visualize --stage pre      # before adaptation
 """
 import argparse
 import json
@@ -38,7 +24,6 @@ MODEL_STYLE = {                                   # label -> (color, marker); sa
 DIVERGING = LinearSegmentedColormap.from_list("orange_gray_blue", ["#eb6834", "#ebebe8", "#2a78d6"])
 
 
-# ---------------- loading ----------------
 def load_accessibility(include_smoke):
     frames = []
     for path in sorted(METRICS_DIR.glob("accessibility_*.csv")):
@@ -106,7 +91,6 @@ def order_panels(title, models, data, x_column="relative_depth"):
     return fig
 
 
-# ---------------- figures ----------------
 def fig1_additive():
     path = METRICS_DIR / "additive_baseline.json"
     if not path.exists():
@@ -133,7 +117,7 @@ def fig1_additive():
 
 def fig2_pretrained_vs_random(data):
     models = ["150M pretrained", "150M random"]
-    if data["model"].isin(models).sum() == 0 or not set(models) <= set(data["model"]):
+    if not set(models) <= set(data["model"]):
         return print("skipped fig2: need both 150M pretrained and 150M random results")
     save(order_panels("Pretrained vs randomly initialized ESM-2 150M", models, data), "fig2_pretrained_vs_random")
 
@@ -236,18 +220,22 @@ def fig8_protocol_sensitivity(data, pooling):
     strict, random = matched_protocols(data, pooling)
     if strict.empty:
         return print("skipped fig8: no matched post-training strict and random-cube results")
-    fig, axes = plt.subplots(1, 4, figsize=(15, 3.6), sharey=True)
-    for order, axis in zip(range(1, 5), axes):
-        for label, frame, color, linestyle in [
-            ("strict (primary)", strict, "#2a78d6", "-"),
-            ("random cubes (leaky)", random, "#eb6834", "--"),
-        ]:
-            plot_line(axis, frame[frame["order"] == order], "relative_depth", color, label, linestyle=linestyle)
-        style_axis(axis, xlabel="relative depth", title=ORDER_NAMES[order],
-                   ylabel="accessibility R$^2$" if order == 1 else None)
-    axes[0].legend(fontsize=8, frameon=False)
-    conditions = ", ".join(sorted(strict["model"].unique()))
-    fig.suptitle(f"Probe-split sensitivity (matched post-LoRA runs)\n{conditions}", y=1.08)
+    models = [m for m in MODEL_STYLE if m in set(strict["model"])]
+    fig, axes = plt.subplots(len(models), 4, figsize=(15, 2.8 * len(models)), sharex=True, sharey=True, squeeze=False)
+    for model, row in zip(models, axes):
+        for order, axis in zip(range(1, 5), row):
+            for label, frame, color, linestyle in [
+                ("strict (primary)", strict, "#2a78d6", "-"),
+                ("random cubes (leaky)", random, "#eb6834", "--"),
+            ]:
+                subset = frame[(frame["model"] == model) & (frame["order"] == order)]
+                plot_line(axis, subset, "relative_depth", color, label, linestyle=linestyle)
+            style_axis(axis, title=f"{model}, {ORDER_NAMES[order]}",
+                       xlabel="relative depth" if model == models[-1] else None,
+                       ylabel="accessibility R$^2$" if order == 1 else None)
+    axes[0, 0].legend(fontsize=8, frameon=False)
+    fig.suptitle("Probe-split sensitivity (matched post-LoRA runs)", y=1.0)
+    fig.tight_layout()
     save(fig, "fig8_protocol_sensitivity")
 
 

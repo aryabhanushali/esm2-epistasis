@@ -1,14 +1,8 @@
-"""Walsh-Hadamard transform (WHT) over a 4-dimensional mutation cube.
+"""Walsh-Hadamard transform over a 4-site mutation cube, following the ORBIT code.
 
-Conventions (identical to the official ORBIT code, ORBIT-GB1 `transform.py` / accessibility script):
-  * A cube has 16 vertices, indexed v = 0..15. Bit i of v says whether site i
-    (i = 0,1,2,3 <-> GB1 positions 39,40,41,54) carries the mutant (1) or wild-type (0) residue.
-    So v=0 is wild type, v=15 is the quadruple mutant, v=5 (0b0101) mutates sites 0 and 2.
-  * Walsh coordinates use x_i = -1 for wild type (bit 0) and +1 for mutant (bit 1).
-  * A subset S of sites is also a 4-bit mask s = 0..15; its character is chi_S(x) = prod_{i in S} x_i.
-  * Coefficients: eps_S = (1/16) * sum_v f(v) * chi_S(v)        (so f(v) = sum_S eps_S * chi_S(v)).
-  * The interaction order of S is |S| = popcount(s):
-      order 0 constant, order 1 single-site effects, order 2 pairwise, order 3 three-way, order 4 four-way.
+Vertices are numbered 0 to 15. Bit i of the vertex number says whether site i is mutated, so 0 is wild
+type and 15 is the quadruple mutant. Subsets of sites use the same bit masks. With x_i = -1 for wild
+type and +1 for mutant, eps_S = (1/16) * sum_v f(v) * prod_{i in S} x_i(v).
 """
 import numpy as np
 
@@ -53,12 +47,6 @@ def inverse_walsh_transform(coefficients, axis=1):
 def subsets_of_order(order):
     """Subset masks with |S| = order, e.g. order 2 -> the 6 site pairs."""
     return np.flatnonzero(SUBSET_ORDERS == order)
-
-
-def subset_label(mask, positions=(39, 40, 41, 54)):
-    """Readable name of a subset, e.g. mask 5 -> '39+41'; mask 0 -> 'constant'."""
-    sites = [str(positions[i]) for i in range(N_SITES) if (mask >> i) & 1]
-    return "+".join(sites) if sites else "constant"
 
 
 def energy_by_order(coefficients):

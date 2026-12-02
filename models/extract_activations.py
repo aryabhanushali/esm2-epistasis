@@ -1,29 +1,10 @@
-"""Cache hidden representations of every variant needed by the primary probe experiment.
+"""Save per-layer ESM-2 representations for every variant used by the probe cubes.
 
-Examples (from the repository root):
-    python -m models.extract_activations --size 8M --init pretrained --stage pre     # before adaptation
-    python -m models.extract_activations --size 8M --init pretrained --stage post    # after LoRA adaptation
-    python -m models.extract_activations --size 150M --init random --stage pre       # saved random init weights
-    python -m models.extract_activations --size 8M --init pretrained --stage pre --pooling mean   # secondary
+    python -m models.extract_activations --size 8M --init pretrained --stage pre
+    python -m models.extract_activations --size 8M --init pretrained --stage post
 
-Which variants: the unique variants of all probe-train / probe-val / probe-test cubes (the amino-acid-identity-
-strict split, ~13k variants, wild type included once). Each variant is passed through the model ONCE and its
-vectors are reused by every cube containing it.
-
-Representation (--pooling):
-  sites (primary): final-position hidden states at the four mutated residues (39,40,41,54), concatenated -> 4*d numbers.
-                   Same representation the regression head reads, and the one used by ORBIT-FMIB's ESM-2 analysis.
-  mean  (secondary): mean over the 56 residue tokens (<cls>/<eos>/padding excluded) -> d numbers.
-Layers: index 0 = token embeddings, 1..L = outputs of transformer layers 1..L. NOTE: HF applies ESM-2's final
-LayerNorm to layer L only, so layer L equals what the head sees; layers 1..L-1 are the raw residual stream.
-
-Stages: pre = before fitness adaptation (pretrained weights, or the saved random initial weights);
-        post = after LoRA adaptation (best-validation checkpoint from models/train.py, unmerged LoRA).
-
-Output (data/processed/activations/<condition>/, git-ignored):
-    layer_00.npy ... layer_LL.npy   float16 arrays (n_variants, dim), rows aligned with variant_indices.npy
-    variant_indices.npy             row indices into data/processed/variants.csv
-    metadata.json                   model, stage, checkpoint, pooling, dims, seed; progress.json allows resuming
+"sites" pooling concatenates the hidden states at the four mutated positions; "mean" averages all
+residues. Layer 0 is the embeddings. ESM-2 applies its final LayerNorm to the last layer only.
 """
 import argparse
 import json
@@ -78,7 +59,7 @@ def main():
     out_dir = ACTIVATION_DIR / name
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---- model ----
+    # model
     if args.stage == "post":
         model = load_trained_model(args.size, args.init, args.seed, args.tag, args.full_finetune)
         backbone, checkpoint = model.backbone, str(CHECKPOINT_DIR / run_name(args.size, args.init, args.seed, args.tag) / "best.pt")
@@ -91,7 +72,7 @@ def main():
     n_layers = backbone.config.num_hidden_layers + 1
     dim = backbone.config.hidden_size * (4 if args.pooling == "sites" else 1)
 
-    # ---- variants and (resumable) output arrays ----
+    # variants and (resumable) output arrays
     indices = probe_variant_indices()
     if args.max_variants:
         indices = indices[:args.max_variants]
@@ -111,7 +92,7 @@ def main():
     if done:
         print(f"resuming at variant {done}/{len(indices)}")
 
-    # ---- extraction ----
+    # extraction
     with torch.no_grad():
         for start in range(done, len(indices), args.batch_size):
             batch = [variant_to_sequence(v) for v in variants[start:start + args.batch_size]]

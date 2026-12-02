@@ -1,10 +1,7 @@
-"""Shared GB1 constants and paths. Everything that depends on GB1 indexing lives here.
+"""GB1 constants, paths and indexing helpers.
 
-Indexing conventions (a common source of bugs):
-  * Biological positions 39, 40, 41, 54 are 1-indexed residue numbers of the GB1 domain.
-  * Python string index of biological position p is p - 1.
-  * ESM-2 tokenizes "<cls> R1 R2 ... RL <eos>", so residue p sits at token index p
-    (the <cls> token occupies index 0). Hence the token index equals the biological position.
+Positions 39, 40, 41, 54 are 1-indexed. In Python strings position p is index p - 1. In ESM-2 tokens
+it is index p, because <cls> takes index 0.
 """
 from pathlib import Path
 

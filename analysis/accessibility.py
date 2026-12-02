@@ -1,28 +1,13 @@
-"""Interaction accessibility of cached ESM-2 representations (ORBIT protocol).
+"""Ridge probes that measure interaction accessibility in cached ESM-2 representations (ORBIT protocol).
 
-Examples (from the repository root):
+One probe per layer and interaction order predicts the measured Walsh coefficients from the
+representation's Walsh coefficients. Accessibility is its R^2 on the probe-test cubes.
+
     python -m analysis.accessibility --size 8M --init pretrained --stage pre
     python -m analysis.accessibility --size 8M --init pretrained --stage post --seed 42
-    python -m analysis.accessibility --size 8M --init pretrained --stage pre --protocol random   # leaky sensitivity analysis
+    python -m analysis.accessibility --size 8M --init pretrained --stage pre --protocol random
 
-For every layer l and interaction order k = 1..4:
-  1. For each cube, take the 16 cached vertex representations H(v) and apply the WHT -> r_S (one vector per subset S).
-  2. Ground truth: apply the WHT to the 16 measured fitness values -> eps_S (one number per subset).
-  3. Fit ONE ridge probe per (layer, order) that maps r_S -> eps_S, pooling all cubes AND all subsets with |S| = k.
-     (Pooling prevents the probe from using subset identity, as in the official ORBIT code.)
-     Features with ~zero variance are dropped; features are standardized with training statistics only; the ridge
-     strength is chosen on probe-validation cubes; the probe is then refit on train+validation cubes.
-  4. Accessibility A_{l,k} = pooled R^2 of the refit probe on the held-out probe-test cubes (can be negative).
-Also reported: the Walsh energy of the representation at each order (how much order-k variation exists at all).
-
-Protocols (--protocol):
-  strict (primary, = ORBIT): amino-acid-identity-strict split from data/build_cubes.py. Train/val/test cubes use
-         disjoint alternative amino acids at every site, so they share only the wild-type variant.
-  random (sensitivity): the same 8,210 cubes split at random in the same proportions. Cubes in different parts
-         then share many variants (and the same FLIP train/test variants), so accessibility can be inflated.
-         The CSV records the fraction of test-cube variants that also occur in probe-training cubes.
-
-Output: results/metrics/accessibility_<condition>_<protocol>.csv (one row per layer x order; resumable per layer).
+The random protocol shares variants between probe train and test; use it only as a sensitivity check.
 """
 import argparse
 import json
@@ -39,15 +24,14 @@ MIN_FEATURE_STD = 1e-6
 SPLIT_NAMES = ["train", "val", "test"]
 
 
-# ---------------- probe ----------------
 def standardize(x_fit, *others):
-    """Scale features with the mean/std of x_fit only (no information from other arrays)."""
+    """Scale all arrays with the mean and std of x_fit."""
     mean, std = x_fit.mean(axis=0), x_fit.std(axis=0)
     return [(x - mean) / std for x in (x_fit, *others)]
 
 
 def ridge_path(x, y, alphas):
-    """Ridge solutions for many alphas from ONE eigendecomposition (x already standardized).
+    """Ridge solutions for many alphas from one eigendecomposition (x already standardized).
 
     Minimizes ||y - b - x w||^2 + alpha ||w||^2 with an unpenalized intercept; identical to
     sklearn.linear_model.Ridge (checked in test_methods.py) but ~10x faster for the alpha grid.
@@ -103,7 +87,6 @@ def accessibility_by_order(representation, truth):
     return rows
 
 
-# ---------------- data ----------------
 def cube_split_indices(probe_split, protocol, seed=42):
     """Cube row indices of probe-train / val / test cubes."""
     if protocol == "strict":
@@ -141,19 +124,17 @@ def main():
     parser.add_argument("--pooling", choices=["sites", "mean"], default="sites")
     parser.add_argument("--tag", default="")
     parser.add_argument("--protocol", choices=["strict", "random"], default="strict")
-    parser.add_argument("--layers", default="all", help="comma-separated layer indices, or 'all'")
     args = parser.parse_args()
 
     condition = condition_name(args.size, args.init, args.seed, args.stage, args.pooling, args.tag)
     cache_dir = ACTIVATION_DIR / condition
     metadata = json.loads((cache_dir / "metadata.json").read_text())
     n_layers = metadata["n_layers_including_embedding"]
-    layers = range(n_layers) if args.layers == "all" else [int(x) for x in args.layers.split(",")]
     output_path = METRICS_DIR / f"accessibility_{condition}_{args.protocol}.csv"
     finished = pd.read_csv(output_path) if output_path.exists() else pd.DataFrame()
     done_layers = set(finished["layer"]) if len(finished) else set()
 
-    # ---- cubes, row lookup and ground-truth coefficients (independent of the layer) ----
+    # cubes, row lookup and ground-truth coefficients (independent of the layer)
     variants = pd.read_csv(PROCESSED_DIR / "variants.csv")
     cubes = np.load(PROCESSED_DIR / "cubes.npz")
     vertices = cubes["vertices"]
@@ -169,15 +150,14 @@ def main():
     print(f"{condition} / {args.protocol}: cubes " + ", ".join(f"{s}={len(split_cubes[s])}" for s in SPLIT_NAMES)
           + f"; test variants also in probe-train cubes: {overlap:.3f}")
 
-    # ---- one layer at a time ----
+    # one layer at a time
     results = [finished] if len(finished) else []
-    for layer in layers:
+    for layer in range(n_layers):
         if layer in done_layers:
             continue
         values = np.load(cache_dir / f"layer_{layer:02d}.npy", mmap_mode="r")
         representation = {s: representation_coefficients(values, rows[s]) for s in SPLIT_NAMES}
-        _, energy_fraction = energy_by_order(representation["test"].astype(np.float64))
-        raw_energy, _ = energy_by_order(representation["test"].astype(np.float64))
+        raw_energy, energy_fraction = energy_by_order(representation["test"].astype(np.float64))
         layer_rows = accessibility_by_order(representation, truth)
         for row in layer_rows:
             row.update({"size": args.size, "init": args.init, "stage": args.stage, "seed": args.seed,

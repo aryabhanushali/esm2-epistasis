@@ -38,7 +38,6 @@ def reference_walsh(values):
     return coefficients
 
 
-# ---------------- cube construction and indexing ----------------
 def test_vertex_ordering():
     cube = cube_vertex_variants("ACDE")
     assert cube[0] == WT_VARIANT == "VDGV"
@@ -75,7 +74,6 @@ def test_esm_tokenization_positions():
         assert ids[esm_token_index(position)] == tokenizer.convert_tokens_to_ids(residue)
 
 
-# ---------------- Walsh-Hadamard transform ----------------
 def test_walsh_matrix_is_orthogonal():
     assert np.allclose(WALSH_MATRIX.T @ WALSH_MATRIX, 16 * np.eye(16))
     assert list(SUBSET_ORDERS[[0, 1, 3, 7, 15]]) == [0, 1, 2, 3, 4]
@@ -150,7 +148,6 @@ def test_pooled_r2():
     assert pooled_r2(truth, truth[::-1]) < 0                    # negative R^2 is preserved
 
 
-# ---------------- amino-acid-identity-strict probe split ----------------
 def test_identity_partition_properties():
     partition = identity_partition()
     assert identity_partition() == partition                   # deterministic
@@ -168,7 +165,6 @@ def test_probe_split_assignment_rule():
     assert assign_probe_split(np.array(mixed_cube), partition)[0] == "mixed"
 
 
-# ---------------- tests on the real processed data ----------------
 data = pytest.mark.skipif(not (PROCESSED_DIR / "cubes.npz").exists(), reason="run the data scripts first")
 
 
@@ -189,7 +185,6 @@ def test_real_cubes_are_complete_and_consistent():
     assert sets["train"] & sets["val"] == sets["train"] & sets["test"] == {0}      # only wild type is shared
 
 
-# ---------------- probing (analysis/accessibility.py) ----------------
 def test_ridge_path_matches_sklearn():
     from sklearn.linear_model import Ridge
     from analysis.accessibility import ridge_path
