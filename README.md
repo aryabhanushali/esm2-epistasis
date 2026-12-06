@@ -1,6 +1,6 @@
 # What does a protein language model learn about epistasis?
 
-Arya Bhanushali and Aryan Thakkar. See [proposal.md](proposal.md).
+initial proposal: [proposal.md](proposal.md)
 
 Epistasis means that mutations interact: the effect of two together is not just the sum of each alone. We test how easily these interactions can be read from ESM-2's internal representations, using the GB1 dataset and the method from ORBIT (Rahimimovassagh et al., 2026).
 
